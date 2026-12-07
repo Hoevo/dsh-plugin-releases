@@ -1,0 +1,9 @@
+- insert:
+    - id: checkin-status
+      name: '@hoevo/dsh-qrcode/checkin-status'
+    - id: form-catalog-sync
+      name: '@hoevo/dsh-qrcode/form-catalog-sync'
+    - id: form-records
+      name: '@hoevo/dsh-qrcode/form-records'
+    - id: hoevo-qrcode-skills
+      name: '@hoevo/dsh-qrcode/skills'

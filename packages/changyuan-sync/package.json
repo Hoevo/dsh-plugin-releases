@@ -1,0 +1,53 @@
+{
+  "name": "@hoevo/dsh-changyuan-sync",
+  "version": "1.7.0",
+  "private": true,
+  "type": "module",
+  "description": "畅苑数据同步。电费和畅捷通是其中的页签。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/parse-bill.js",
+    "lib/account-projects.js",
+    "lib/upload-bill.js",
+    "lib/upload-cache.js",
+    "lib/bill-cache.js",
+    "lib/chanjet.js",
+    "lib/chanjet-apply-export.py",
+    "lib/chanjet-expense-sync.py",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg",
+    "lib/runtime-config.js",
+    "lib/runtime_config.py"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "author": "Hoevo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hoevo/dsh-plugin-releases.git",
+    "directory": "packages/changyuan-sync"
+  },
+  "engines": {
+    "dsh": "0.2.3-alpha.4"
+  }
+}

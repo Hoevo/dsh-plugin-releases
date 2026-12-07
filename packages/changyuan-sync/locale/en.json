@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Changyuan data sync",
+    "description": "Syncs Changyuan property data. Electricity reads State Grid PDFs and uploads them; Chanjet syncs apply forms, expenses, and vendors."
+  }
+}

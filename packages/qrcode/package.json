@@ -1,0 +1,37 @@
+{
+  "name": "@hoevo/dsh-qrcode",
+  "version": "0.1.0",
+  "description": "Hoevo QR 巡检打卡、表单目录和填写记录查询",
+  "author": "Hoevo",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hoevo/dsh-plugin-releases.git",
+    "directory": "packages/qrcode"
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.5 || 0.2.3-alpha.2 || 0.2.3-alpha.4"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "qrcode-client.js",
+    "checkin-status/",
+    "form-catalog-sync/",
+    "form-records/",
+    "skills.js",
+    "skills/"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    "./checkin-status": "./checkin-status/index.js",
+    "./form-catalog-sync": "./form-catalog-sync/index.js",
+    "./form-records": "./form-records/index.js",
+    "./skills": "./skills.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "private": true
+}

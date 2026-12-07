@@ -1,0 +1,47 @@
+name: Verify public catalog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.json
+      - scripts/verify-catalog.mjs
+      - .github/workflows/verify-catalog.yml
+  workflow_dispatch:
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Install the public bundles without credentials
+        run: |
+          set -eu
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          npm install --prefix "$scratch" --no-audit --no-fund --ignore-scripts @deepseek-ai/dsh@0.2.3-alpha.4 pnpm@10.22.0
+          mkdir "$scratch/home"
+          export HOME="$scratch/home" DSH_HOME="$scratch/profile" PATH="$scratch/node_modules/.bin:$PATH"
+          export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=false
+          cat > "$scratch/verify.patch.yml" <<PATCH
+          - insert:
+              - id: plugin-market
+                name: '@deepseek-ai/dsh-plugin-market'
+                config:
+                  indexes: ['https://raw.githubusercontent.com/Hoevo/dsh-plugin-releases/main/index.json']
+              - id: verify-public-catalog
+                name: '$PWD/scripts/verify-catalog.mjs'
+          PATCH
+          if timeout 110s dsh web --patch "$scratch/verify.patch.yml" --host 127.0.0.1 --port 0 --no-open > "$scratch/dsh.log" 2>&1; then
+            grep -F 'from the company index' "$scratch/dsh.log"
+          else
+            grep -v '^dsh web: http' "$scratch/dsh.log"
+            exit 1
+          fi

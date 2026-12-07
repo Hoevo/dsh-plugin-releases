@@ -1,0 +1,8 @@
+- insert:
+    - id: tencent-electricity-bills
+      name: '@hoevo/dsh-changyuan-sync'
+      config:
+        mailbox: ''
+        query: 电费
+        limit: 20
+        useModel: false

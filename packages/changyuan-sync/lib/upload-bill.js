@@ -3,7 +3,7 @@
 import { runtimeConfig } from './runtime-config.js'
 
 const trustedOrigin = runtimeConfig.smapiOrigin ? parseOrigin(runtimeConfig.smapiOrigin) : ''
-const blockedProjects = new Set(runtimeConfig.blockedProjectIds ?? [])
+const blockedProjects = new Set((runtimeConfig.blockedProjectIds ?? []).map(String))
 const MAX_PDF_BYTES = 20 * 1024 * 1024
 
 function parseOrigin(value) {
@@ -24,7 +24,7 @@ export function allowedSmapiBase(raw) {
 }
 
 export async function uploadBill({ base, token, projectId, accountNo, amount, billMonth, filename, bytes, signal }) {
-  if (blockedProjects.has(projectId)) throw new Error(`项目 ${projectId} 不能挂公建电费`)
+  if (blockedProjects.has(String(projectId))) throw new Error(`项目 ${projectId} 不能挂公建电费`)
   if (!/^\d{1,32}$/.test(accountNo)) throw new Error('集团户编号不能上传')
   if (!/^\d{6}$/.test(billMonth)) throw new Error('账单年月不能上传')
   if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(amount)) throw new Error('电费格式不能上传')

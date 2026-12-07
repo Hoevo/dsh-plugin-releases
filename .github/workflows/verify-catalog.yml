@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - index.json
-      - scripts/verify-catalog.mjs
+      - 'scripts/**'
       - .github/workflows/verify-catalog.yml
   workflow_dispatch:
 
@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+      - name: Verify blocked project IDs
+        run: node --test scripts/blocked-projects.test.mjs
       - name: Install the public bundles without credentials
         run: |
           set -eu

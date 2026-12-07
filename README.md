@@ -18,7 +18,7 @@ https://raw.githubusercontent.com/Hoevo/dsh-plugin-releases/main/index.json
 |---|---|
 | `smapiOrigin` | 允许上传公建电费的 HTTPS 源 |
 | `accountProjects` | 缴费户号到 `{projectId, projectName}` 的对照 |
-| `blockedProjectIds` | 禁止上传公建电费的项目 ID 列表 |
+| `blockedProjectIds` | 禁止上传公建电费的项目 ID 列表，数字和等值字符串视为同一项目 |
 | `chanjet.accountingPage` | `cloud2.chanjet.com` 上的好会计账套首页 |
 | `chanjet.expenseQuery` | 帐套要求的报销单查询参数 |
 | `chanjet.feishu` | `sshHost`、`base`、`applyTable`、`expenseTable` 以及 `applyCredentialsFile`、`expenseCredentialsFile` 两个私有凭据文件路径 |

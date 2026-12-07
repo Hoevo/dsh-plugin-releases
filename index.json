@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Hoevo Plugins",
+    "zh": "Hoevo 公开插件"
+  },
+  "description": {
+    "en": "Public DeepSeek Harness plugin releases",
+    "zh": "DeepSeek Harness 插件公开发行"
+  },
+  "plugins": [
+    {
+      "name": "@hoevo/dsh-qrcode",
+      "title": {
+        "en": "QR Inspections",
+        "zh": "QR 巡检"
+      },
+      "description": {
+        "en": "Read inspection check-ins, accessible form catalogs, and submitted records.",
+        "zh": "查询巡检打卡、可访问的表单目录和填写记录。"
+      },
+      "author": "Hoevo",
+      "repository": {
+        "url": "https://github.com/Hoevo/dsh-plugin-releases",
+        "directory": "packages/qrcode"
+      },
+      "dist-tags": {
+        "latest": "0.1.0"
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796648367,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Hoevo/dsh-plugin-releases",
+            "commit": "31d4bfb994270eb3832e4d359bfedf8ab305f45f",
+            "path": "packages/qrcode"
+          },
+          "engines": {
+            "dsh": "0.2.2-rc.5 || 0.2.3-alpha.2 || 0.2.3-alpha.4"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@hoevo/dsh-changyuan-sync",
+      "title": {
+        "en": "Changyuan Data Sync",
+        "zh": "畅苑数据同步"
+      },
+      "description": {
+        "en": "Parse and sync electricity bills, and export Chanjet reimbursement records.",
+        "zh": "解析和同步电费账单，导出畅捷通报销单并同步到飞书。"
+      },
+      "author": "Hoevo",
+      "repository": {
+        "url": "https://github.com/Hoevo/dsh-plugin-releases",
+        "directory": "packages/changyuan-sync"
+      },
+      "dist-tags": {
+        "latest": "1.7.0"
+      },
+      "versions": [
+        {
+          "version": "1.7.0",
+          "publishTimestamp": 1796648367,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Hoevo/dsh-plugin-releases",
+            "commit": "31d4bfb994270eb3832e4d359bfedf8ab305f45f",
+            "path": "packages/changyuan-sync"
+          },
+          "engines": {
+            "dsh": "0.2.3-alpha.4"
+          }
+        }
+      ]
+    }
+  ]
+}

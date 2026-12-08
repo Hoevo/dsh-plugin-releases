@@ -32,4 +32,4 @@ https://raw.githubusercontent.com/Hoevo/dsh-plugin-releases/main/index.json
 
 ## 发布新版本
 
-更新包版本并提交公开包目录。再将 `index.json` 中的新版本指向该提交，保留对应包路径和历史版本，更新 `dist-tags.latest`。公开目录只接受可公开分发的代码、文档和安装元数据。租户配置、项目映射、账单和凭据保存在公司内部。
+更新包版本，将发布包提交推送到 `main`。等 **Verify public catalog** 中的测试通过，再将 `index.json` 中的新版本指向该提交，保留对应包路径和历史版本，更新 `dist-tags.latest`。公开目录只接受可公开分发的代码、文档和安装元数据。租户配置、项目映射、账单和凭据保存在公司内部。

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - index.json
+      - 'packages/changyuan-sync/**'
       - 'scripts/**'
       - .github/workflows/verify-catalog.yml
   workflow_dispatch:
@@ -23,6 +24,8 @@ jobs:
           node-version: '26'
       - name: Verify blocked project IDs
         run: node --test scripts/blocked-projects.test.mjs
+      - name: Verify Feishu expense sync
+        run: python3 scripts/chanjet-expense-sync.test.py -v
       - name: Install the public bundles without credentials
         run: |
           set -eu

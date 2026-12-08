@@ -1,0 +1,34 @@
+name: Update public catalog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/**/package.json'
+      - scripts/update-catalog-index.mjs
+      - .github/workflows/update-catalog.yml
+  workflow_dispatch:
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Add package versions to the catalog
+        run: node scripts/update-catalog-index.mjs
+      - name: Push the catalog index
+        run: |
+          set -eu
+          git diff --exit-code -- index.json && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.json
+          git commit -m 'chore(catalog): publish package versions'
+          git push

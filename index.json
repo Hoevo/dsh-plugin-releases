@@ -59,9 +59,22 @@
         "directory": "packages/changyuan-sync"
       },
       "dist-tags": {
-        "latest": "1.7.2"
+        "latest": "1.7.3"
       },
       "versions": [
+        {
+          "version": "1.7.3",
+          "publishTimestamp": 1796710266,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Hoevo/dsh-plugin-releases",
+            "commit": "8820c38fee086c24b3b85053e9e7539437bb7396",
+            "path": "packages/changyuan-sync"
+          },
+          "engines": {
+            "dsh": "0.2.3-alpha.4"
+          }
+        },
         {
           "version": "1.7.2",
           "publishTimestamp": 1796708991,

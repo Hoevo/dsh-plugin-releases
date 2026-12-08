@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '26'
       - name: Verify blocked project IDs
-        run: node --test scripts/blocked-projects.test.mjs
+        run: node --test scripts/blocked-projects.test.mjs scripts/update-catalog-index.test.mjs
       - name: Verify Feishu expense sync
         run: python3 scripts/chanjet-expense-sync.test.py -v
       - name: Install the public bundles without credentials

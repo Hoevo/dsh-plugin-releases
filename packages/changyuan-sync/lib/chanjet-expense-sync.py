@@ -442,20 +442,10 @@ try:
             in_range.append(code)
         elif not found:
             unparsable.append(code)
-    to_delete = [code for code in in_range if code not in codes]
+    retained = [code for code in in_range if code not in codes]
     threshold = max(5, len(in_range) // 10)
-    delete_stat = {'deleted': [], 'candidates': len(to_delete), 'in_range': len(in_range), 'threshold': threshold,
+    delete_stat = {'deleted': [], 'candidates': len(retained), 'in_range': len(in_range), 'threshold': threshold,
                    'out_of_range_kept': len(existing) - len(in_range) - len(unparsable), 'unparsable_kept': unparsable}
-    if len(to_delete) > threshold:
-        stats['errors'].append({'delete_blocked': delete_stat})
-    else:
-        for offset in range(0, len(to_delete), 500):
-            batch_codes = to_delete[offset:offset + 500]
-            data = req('POST', API + '/batch_delete', token, {'records': [existing[code]['id'] for code in batch_codes]})
-            if data['code'] != 0:
-                stats['errors'].append({'delete': {'code': data['code']}})
-            else:
-                delete_stat['deleted'].extend(batch_codes)
     stats['delete'] = delete_stat
 
     def batch(url, records, tag):

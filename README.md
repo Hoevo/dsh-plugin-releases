@@ -24,7 +24,7 @@ https://raw.githubusercontent.com/Hoevo/dsh-plugin-releases/main/index.json
 | `chanjet.expenseQuery` | 帐套要求的报销单查询参数 |
 | `chanjet.feishu` | `sshHost`、`base`、`applyTable`、`expenseTable` 以及 `applyCredentialsFile`、`expenseCredentialsFile` 两个私有凭据文件路径 |
 
-好会计连接检查和报销单导出需要宿主安装 `ego-browser` 和带 `openpyxl` 的 Python。在 Ego Lite 登录畅捷通或好会计并保持标签页打开。把该工作区的 ID 填入宿主配置，在 DSH 点击「检查连接」并按 Ego Lite 的提示授权。插件会通过现有的畅捷通入口或公司账套标签打开报销单列表，再检查页面是否已加载。连接检查保留工作区和标签页。写入飞书需要公司业务权限和宿主 SSH 配置，申请单导出仍使用 Kimi WebBridge。
+好会计连接检查和报销单导出需要宿主安装 `ego-browser` 和带 `openpyxl` 的 Python。在 Ego Lite 登录畅捷通或好会计并保持标签页打开。把该工作区的 ID 填入宿主配置，在 DSH 点击「检查连接」并按 Ego Lite 的提示授权。插件会通过现有的畅捷通入口或公司账套标签打开报销单列表，再检查页面是否已加载。连接检查保留工作区和标签页。写入飞书需要公司业务权限和宿主 SSH 配置。同步只新建和更新报销单，不自动删除飞书中多出的单据；这些单据保留，并在核对结果中列出。申请单导出仍使用 Kimi WebBridge。
 
 可用 `CHANJET_PYTHON` 指定已安装 `openpyxl` 的 Python 解释器，例如本机虚拟环境中的 `bin/python3`。
 

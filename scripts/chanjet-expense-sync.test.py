@@ -138,15 +138,17 @@ class ExpenseSyncTest(unittest.TestCase):
     def test_rejected_batches_are_not_counted_as_writes(self):
         extra_code = 'BX-20260102-099'
         self.existing['extra'] = {'单据编码': extra_code}
-        feishu = FeishuFixture(self.existing, failures={'create': 1254045, 'limited_update': 1254064, 'delete': 1254302})
+        feishu = FeishuFixture(self.existing, failures={'create': 1254045, 'limited_update': 1254064})
         stats = self.run_sync(feishu)
         self.assertEqual([stats[k] for k in ('create', 'full_update', 'limited_update', 'limited_with_paydate')], [0, 1, 0, 0])
+        self.assertNotIn('delete', feishu.writes)
         self.assertEqual(stats['delete']['deleted'], [])
+        self.assertEqual(stats['delete']['candidates'], 1)
         self.assertEqual(stats['expense_id']['filled'], 1)
         self.assertEqual(stats['bank']['filled'], 1)
         self.assertIn({'create': {'code': 1254045}}, stats['errors'])
         self.assertIn({'limited_update': {'code': 1254064}}, stats['errors'])
-        self.assertIn({'delete': {'code': 1254302}}, stats['errors'])
+        self.assertNotIn({'delete': {'code': 1254302}}, stats['errors'])
         self.assertEqual(stats['verify']['missing'], 1)
         self.assertEqual(stats['verify']['status_mismatches'], 1)
         self.assertEqual(stats['verify']['residual'], [extra_code])

@@ -18,10 +18,11 @@ const ACCOUNTING_GROUP = '好会计'
 const ACCOUNTING_SESSIONS = [ACCOUNTING_SESSION, 'chanjet-apply-export', 'chanjet-expense-export', 'chanjet-vendor-export']
 const WEBBRIDGE_HELP = 'https://www.kimi.com/zh-cn/features/webbridge'
 
+let egoBusy = false
+
 export async function runChanjet(kind, signal) {
   if (!ACCOUNTING_PAGE) return { ok: false, error: '请在宿主配置中填写好会计账套首页', log: [] }
-  if (kind === 'expense') return await runExpense(signal)
-  if (kind === 'status' || !kind) return await runHeadlessCheck(signal)
+  if (kind === 'expense' || kind === 'status' || !kind) return await runEgoChanjet(kind || 'status', signal)
   const webbridge = await readWebbridge(signal, { openPage: false })
   const view = {
     running: webbridge.running,
@@ -54,26 +55,26 @@ export async function runChanjet(kind, signal) {
   return { ok: false, error: '未知的畅捷通操作', webbridge: view, log }
 }
 
-async function runExpense(signal) {
-  const summary = '报销单在无头 Chrome 里导出并写入飞书，不占用当前窗口'
-  const webbridge = { running: false, extensionConnected: false, summary }
-  const output = await runCommand(pythonWithOpenpyxl(), [EXPENSE_SYNC], { signal, timeoutMs: 420_000 })
-  const log = progressLog(output.text)
-  const stats = expenseSummary(parseJson(output.text))
-  if (output.code !== 0) {
-    return { ok: false, kind: 'expense', error: failureLine(output.text) || '报销单同步失败', webbridge, log, ...(stats ? { summary: stats } : {}) }
+async function runEgoChanjet(kind, signal) {
+  if (egoBusy) return { ok: false, kind, error: 'Ego Lite 正在处理另一个好会计操作', log: [] }
+  egoBusy = true
+  try {
+    const check = kind === 'status'
+    const args = check ? [EXPENSE_SYNC, 'check'] : [EXPENSE_SYNC]
+    const output = await runCommand(pythonWithOpenpyxl(), args, { signal, timeoutMs: check ? 120_000 : 600_000 })
+    const log = progressLog(output.text)
+    const result = parseJson(output.text)
+    const summary = check ? undefined : expenseSummary(result)
+    if (output.code !== 0) {
+      const error = failureLine(output.text) || (check ? '检查连接失败' : '报销单同步失败')
+      return { ok: false, kind, error, log, ...(summary ? { summary } : {}) }
+    }
+    if (check && result?.ok === true) return { ok: true, kind, log }
+    if (summary) return { ok: true, kind, log, summary }
+    return { ok: false, kind, error: check ? '检查连接没有返回结果' : '报销单同步没有返回统计', log }
+  } finally {
+    egoBusy = false
   }
-  if (!stats) return { ok: false, kind: 'expense', error: '报销单同步没有返回统计', webbridge, log }
-  return { ok: true, kind: 'expense', webbridge, log, summary: stats }
-}
-
-async function runHeadlessCheck(signal) {
-  const summary = '检查连接在无头 Chrome 里打开好会计，不占用当前窗口'
-  const webbridge = { running: false, extensionConnected: false, summary }
-  const output = await runCommand(pythonWithOpenpyxl(), [EXPENSE_SYNC, 'check'], { signal, timeoutMs: 180_000 })
-  const log = progressLog(output.text)
-  if (output.code !== 0) return { ok: false, kind: 'status', error: failureLine(output.text) || '检查连接失败', webbridge, log }
-  return { ok: true, kind: 'status', webbridge, log }
 }
 
 async function syncApply(file, signal) {
@@ -106,6 +107,8 @@ async function syncApply(file, signal) {
 }
 
 function pythonWithOpenpyxl() {
+  const configured = process.env.CHANJET_PYTHON?.trim()
+  if (configured) return expandHome(configured)
   try {
     if (statSync(BUNDLED_PYTHON).isFile()) return BUNDLED_PYTHON
   } catch { /* use the system interpreter */ }
@@ -447,6 +450,16 @@ function namedList(label, items) {
   return Array.isArray(items) && items.length ? `${label}：${items.join('、')}` : ''
 }
 
+function syncErrorNotes(errors) {
+  if (!Array.isArray(errors)) return []
+  const labels = { create: '新建', full_update: '整行更新', limited_update: '状态更新', delete: '删除' }
+  return errors.flatMap(error => Object.entries(error).map(([stage, details]) => {
+    if (stage === 'verify') return `飞书回读 ${details.coded} 条，预期 ${details.expected} 条，本批缺 ${details.missing ?? 0} 条，状态不一致 ${details.status_mismatches ?? 0} 条，范围内多 ${details.residual?.length ?? 0} 条`
+    if (stage === 'delete_blocked') return `删除保护：候选 ${details.candidates} 条，超过阈值 ${details.threshold} 条`
+    return `飞书${labels[stage] ?? '写入'}失败（错误码 ${details?.code ?? '未知'}）`
+  }))
+}
+
 function expenseSummary(parsed) {
   const sync = parsed?.sync
   if (!sync || typeof sync !== 'object') return undefined
@@ -461,10 +474,12 @@ function expenseSummary(parsed) {
     namedList('申请单没对上', apply.no_match),
     namedList('没有报销单 ID', expenseId.missing),
     ...(Array.isArray(parsed.warnings) ? parsed.warnings.map((item) => String(item || '').trim()) : []),
-    Array.isArray(sync.errors) && sync.errors.length ? '同步有错误，详见日志' : '',
+    namedList('飞书没有对应列，原 Excel 已保留', sync.unmapped_fields),
+    ...syncErrorNotes(sync.errors),
   ].filter(Boolean)
   const residual = Array.isArray(verify.residual) ? verify.residual.length : 0
-  const verified = verify.coded === verify.expected && residual === 0 && !(Array.isArray(sync.errors) && sync.errors.length)
+  const verified = Number.isInteger(verify.expected) && verify.coded === verify.expected &&
+    residual === 0 && !verify.missing && !verify.status_mismatches && !(Array.isArray(sync.errors) && sync.errors.length)
   const file = typeof parsed.file === 'string' ? parsed.file.split('/').pop() : ''
   return {
     rows: Number(parsed.rows) || 0,

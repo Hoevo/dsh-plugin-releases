@@ -20,18 +20,15 @@ https://raw.githubusercontent.com/Hoevo/dsh-plugin-releases/main/index.json
 | `accountProjects` | 缴费户号到 `{projectId, projectName}` 的对照 |
 | `blockedProjectIds` | 禁止上传公建电费的项目 ID 列表，数字和等值字符串视为同一项目 |
 | `chanjet.accountingPage` | `cloud2.chanjet.com` 上的好会计账套首页 |
+| `chanjet.egoSpaceId` | Ego Lite 中打开畅捷通或公司好会计账套的工作区 ID。本机也可用 `CHANJET_EGO_SPACE_ID` 指定。 |
 | `chanjet.expenseQuery` | 帐套要求的报销单查询参数 |
 | `chanjet.feishu` | `sshHost`、`base`、`applyTable`、`expenseTable` 以及 `applyCredentialsFile`、`expenseCredentialsFile` 两个私有凭据文件路径 |
 
-好会计检查和报销单导出使用 macOS 上的 Google Chrome、`agent-browser` 和带 `openpyxl` 的 Python。先在独立 Chrome profile 正常登录好会计，再用同一个 profile 启动无头检查。默认 profile 为 `~/.dsh/chanjet-browser`，也可设置 `CHANJET_BROWSER_PROFILE`。写入飞书需要公司业务权限和宿主 SSH 配置，申请单导出还依赖 Kimi WebBridge。
+好会计连接检查和报销单导出需要宿主安装 `ego-browser` 和带 `openpyxl` 的 Python。在 Ego Lite 登录畅捷通或好会计并保持标签页打开。把该工作区的 ID 填入宿主配置，在 DSH 点击「检查连接」并按 Ego Lite 的提示授权。插件会通过现有的畅捷通入口或公司账套标签打开报销单列表，再检查页面是否已加载。连接检查保留工作区和标签页。写入飞书需要公司业务权限和宿主 SSH 配置，申请单导出仍使用 Kimi WebBridge。
 
-```sh
-agent-browser --session hoevo-chanjet-login --profile "$HOME/.dsh/chanjet-browser" \
-  --executable-path '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
-  --headed open https://cloud2.chanjet.com/
-# 在浏览器正常登录后关闭该会话，再运行插件的检查连接
-agent-browser --session hoevo-chanjet-login close
-```
+可用 `CHANJET_PYTHON` 指定已安装 `openpyxl` 的 Python 解释器，例如本机虚拟环境中的 `bin/python3`。
+
+要查看 Ego Lite 的工作区 ID，可在宿主执行 `ego-browser nodejs -e 'console.table((await listTaskSpaces()).map(({ id, name }) => ({ id, name })))'`。
 
 ## 发布新版本
 

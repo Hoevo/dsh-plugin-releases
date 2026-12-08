@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""用无头 Chrome 导出好会计报销单，并同步到飞书「小畅报销单」。
+"""通过 Ego Lite 的已登录标签页导出好会计报销单，同步到飞书「小畅报销单」。
 
-使用已正常登录好会计的独立 Chrome profile。
+使用宿主配置指定的 Ego Lite 工作区。
 飞书同步宿主、凭证文件路径和表标识从宿主配置读取。
 """
-import base64
 import calendar
 import datetime
 import glob
+import importlib
 import json
 import os
 import re
@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import warnings
+from pathlib import Path
 from urllib.parse import urlencode
 
 from runtime_config import accounting_page, load_chanjet
@@ -29,24 +30,10 @@ FEISHU = CHANJET.get('feishu', {})
 ACCOUNTING_PAGE = accounting_page(CHANJET)
 ACCOUNTING_PATH = ACCOUNTING_PAGE.removeprefix('https://cloud2.chanjet.com').removesuffix('/index.html')
 DL_DIR = os.path.join(HOME, 'Downloads', '表格')
-CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-SESSION = 'hoevo-chanjet-expense'
-BROWSER_PROFILE = os.path.expanduser(os.environ.get(
-    'CHANJET_BROWSER_PROFILE', '~/.dsh/chanjet-browser'))
-LIST_URL = (
-    ACCOUNTING_PAGE
-    +
-    '#/expenseReimbursementVoucher-history-detail?pageId=expenseReimbursementVoucher-history-detail'
-    '&pageParams=%7B%22routeId%22%3A%22expenseReimbursementVoucher-history-detail%22%2C%22path%22%3A'
-    '%22expenseReimbursementVoucher-history-detail%22%2C%22tabLabel%22%3A%22%E6%8A%A5%E9%94%80%E5%8D%95'
-    '%E5%88%97%E8%A1%A8%22%2C%22originalName%22%3A%22%E6%8A%A5%E9%94%80%E5%8D%95%E5%88%97%E8%A1%A8%22'
-    '%2C%22menuNodeId%22%3A11919%2C%22menuInfo%22%3A%7B%22publishSourceType%22%3A%22%22%2C%22userDefine%22'
-    '%3Afalse%2C%22routeParams%22%3A%7B%7D%7D%2C%22traceRoute%22%3Atrue%2C%22routeParams%22%3A%7B%7D%7D'
-    '&tabId=expenseReimbursementVoucher-history-detail&_k=7l34qs'
-)
+EGO_DRIVER = Path(__file__).with_name('chanjet-ego.mjs')
+EGO_RESULT = 'CHANGYUAN_EGO_RESULT '
 TOKEN_KEY = 'currentAuthToken_' + ACCOUNTING_PATH.rsplit('/', 1)[-1]
 API_BASE = ACCOUNTING_PATH + '/data/grid/ExpenseReimbursementDetailVoucher.detailList'
-CHROME_EPOCH = 11644473600
 
 
 class Stop(Exception):
@@ -68,221 +55,36 @@ def stop(msg):
     raise Stop()
 
 
-def agent_browser():
-    for cand in (os.path.expanduser('~/.bun/bin/agent-browser'), '/opt/homebrew/bin/agent-browser'):
-        if os.path.isfile(cand):
-            return cand
-    found = shutil.which('agent-browser')
-    if found:
-        return found
-    die('找不到 agent-browser，无法启动无头浏览器')
+def ego_space_id():
+    value = str(os.environ.get('CHANJET_EGO_SPACE_ID', CHANJET.get('egoSpaceId', '')))
+    if not re.fullmatch(r'[0-9]+', value) or int(value) > 2**53 - 1:
+        raise RuntimeError('请在宿主配置填写 Ego Lite 工作区 ID（chanjet.egoSpaceId）')
+    return int(value)
 
 
-def ab(*args, stdin=None, timeout=60):
-    prefix = [agent_browser(), '--session', SESSION]
-    if args and args[0] == 'open':
-        prefix += ['--profile', BROWSER_PROFILE, '--executable-path', CHROME,
-                   '--download-path', DL_DIR, '--headed', 'false']
-    return subprocess.run([*prefix, *args], input=stdin, capture_output=True, text=True, timeout=timeout)
-
-
-def close_browser():
+def run_ego(space_id, action, timeout, **args):
+    executable = shutil.which('ego-browser')
+    if not executable:
+        candidate = os.path.join(HOME, '.local', 'bin', 'ego-browser')
+        if not os.access(candidate, os.X_OK):
+            raise RuntimeError('找不到 ego-browser，请在 DSH 宿主安装并启动 Ego Lite')
+        executable = candidate
+    request = dict(spaceId=space_id, action=action, accountingPage=ACCOUNTING_PAGE, **args)
+    source = 'const request = ' + json.dumps(request) + ';\n' + EGO_DRIVER.read_text(encoding='utf-8')
     try:
-        ab('close', timeout=8)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-
-def command_text(result):
-    lines = [line.strip() for line in ((result.stdout or '') + '\n' + (result.stderr or '')).splitlines()]
-    lines = [line for line in lines if line and not line.startswith('⚠') and not line.startswith('✓')]
-    return '\n'.join(lines).strip()
-
-
-def parse_eval_text(text):
-    try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError:
-        return None
-    if isinstance(parsed, str):
-        try:
-            parsed = json.loads(parsed)
-        except json.JSONDecodeError:
-            return None
-    return parsed if isinstance(parsed, (dict, list)) else None
-
-
-def eval_json(script, timeout=60, soft=False):
-    encoded = base64.b64encode(script.encode()).decode()
-    try:
-        result = ab('eval', '-b', encoded, timeout=timeout)
+        result = subprocess.run(
+            [executable, 'nodejs'], input=source, capture_output=True, text=True, timeout=timeout,
+        )
     except subprocess.TimeoutExpired:
-        if soft:
-            return {'_read_error': '页面脚本超时'}
-        die('无头页面脚本超时')
-    text = command_text(result)
-    parsed = parse_eval_text(text.splitlines()[-1] if text else '')
-    if result.returncode != 0 or parsed is None:
-        if soft:
-            return {'_read_error': text[:180] or '页面脚本没有返回'}
-        die('无头页面脚本失败: ' + text[:300])
-    return parsed
-
-
-def page_state():
-    parsed = eval_json(soft=True, timeout=25, script=r'''
-(() => {
-  try {
-    const text = document.body ? String(document.body.innerText || '') : '';
-    let detail = false;
-    for (const el of document.querySelectorAll('label,span')) {
-      if ((el.innerText || '').trim() !== '显示明细') continue;
-      const label = el.closest('label');
-      const input = el.querySelector('input') || (label && label.querySelector('input'));
-      detail = !!(input && input.checked);
-      break;
-    }
-    return JSON.stringify({
-      title: document.title || '',
-      href: String(location.href || '').slice(0, 220),
-      login: /登录|密码|扫码/.test(text.slice(0, 800)),
-      export: text.indexOf('导出') >= 0,
-      bx: text.indexOf('BX-') >= 0,
-      list: text.indexOf('报销单列表') >= 0,
-      detail: detail
-    });
-  } catch (error) {
-    return JSON.stringify({error: String(error && error.message || error)});
-  }
-})()
-''')
-    if parsed and not parsed.get('_read_error'):
-        parsed['via'] = '页面脚本'
-        return parsed
-    script_error = (parsed or {}).get('_read_error') or '页面脚本没有返回'
-    try:
-        title = ab('get', 'title', timeout=15)
-        url = ab('get', 'url', timeout=15)
-        body = ab('get', 'text', 'body', timeout=25)
-    except subprocess.TimeoutExpired:
-        return {'error': '读取页面超时', 'via': '标题和正文', 'script_error': script_error}
-    text = command_text(body)
-    if title.returncode != 0 and url.returncode != 0 and not text:
-        raw = command_text(title) or command_text(url) or command_text(body)
-        return {'error': raw[:180] or '没有读到页面', 'via': '标题和正文', 'script_error': script_error}
-    return {
-        'title': command_text(title).strip('"'),
-        'href': command_text(url)[:220],
-        'login': bool(re.search(r'登录|密码|扫码', text[:800])),
-        'export': '导出' in text,
-        'bx': 'BX-' in text,
-        'list': '报销单列表' in text,
-        'detail': False,
-        'via': '标题和正文',
-        'script_error': script_error,
-    }
-
-
-def list_ready(state):
-    return bool(state.get('bx') and state.get('export') and (state.get('list') or '好会计' in str(state.get('title') or '')))
-
-
-def describe_state(state):
-    if state.get('error') and not state.get('title'):
-        extra = state.get('script_error')
-        return '没有读到页面：' + str(state.get('error'))[:120] + (('；脚本：' + str(extra)[:80]) if extra else '')
-    flags = []
-    if state.get('list'):
-        flags.append('有报销单列表')
-    if state.get('export'):
-        flags.append('有导出')
-    if state.get('bx'):
-        flags.append('有单据号')
-    if state.get('login'):
-        flags.append('像登录页')
-    if state.get('detail'):
-        flags.append('显示明细开着')
-    line = '标题「' + str(state.get('title') or '无标题') + '」，' + ('、'.join(flags) or '列表还没出来')
-    href = str(state.get('href') or '')
-    if href:
-        line += '，' + href[:90]
-    if state.get('via'):
-        line += '，读取方式 ' + str(state.get('via'))
-    if state.get('script_error'):
-        line += '，脚本：' + str(state.get('script_error'))[:80]
-    return line
-
-
-def wait_for_list():
-    state = {}
-    reopened = False
-    for attempt in range(20):
-        time.sleep(2)
-        try:
-            state = page_state() or {}
-        except SystemExit:
-            raise
-        except Exception as error:
-            state = {'error': str(error)[:180]}
-        log(f'第 {attempt + 1} 次读取：{describe_state(state)}')
-        if list_ready(state):
-            return state
-        if state.get('login') and 'chanjet.com/accounting' not in str(state.get('href')):
-            log('页面停在 ' + str(state.get('href') or '')[:160])
-            die('独立 Chrome profile 尚未登录好会计。请按插件安装说明完成登录后重试')
-        if not reopened and 'closed' in str(state.get('error') or '') + str(state.get('script_error') or ''):
-            reopened = True
-            log('无头页面已关闭，正在重新打开报销单列表')
-            ab('open', LIST_URL, timeout=90)
-    detail = state.get('error') or describe_state(state)
-    die('没有读到报销单列表。' + str(detail)[:220])
-
-
-def uncheck_detail():
-    eval_json(r'''
-(() => {
-  const lab = [...document.querySelectorAll('label,span')].find(el => (el.innerText || '').trim() === '显示明细');
-  const input = lab && (lab.querySelector('input') || (lab.closest('label') && lab.closest('label').querySelector('input')));
-  if (input && input.checked) input.click();
-  return JSON.stringify({ok: true});
-})()
-''')
-
-
-def click_export_and_download():
-    clicked = ab('find', 'role', 'button', 'click', '--name', '导出', timeout=30)
-    if clicked.returncode != 0:
-        clicked = ab('find', 'text', '导出', 'click', '--exact', timeout=30)
-    if clicked.returncode != 0:
-        die('无头浏览器点击「导出」失败: ' + (clicked.stderr or clicked.stdout).strip()[:200])
-    for _ in range(30):
-        time.sleep(2)
-        state = eval_json(r'''
-JSON.stringify({ready: (document.body.innerText || '').includes('鼠标右击链接')})
-''', soft=True) or {}
-        if state.get('ready'):
-            break
-    else:
-        die('60 秒内未出现「导出成功」下载链接')
-    marked = eval_json(r'''
-(() => {
-  const link = [...document.querySelectorAll('a,button,span')].find(el => (el.innerText || '').includes('鼠标右击链接'));
-  if (!link) return JSON.stringify({ok: false});
-  link.id = 'chanjet-expense-download';
-  return JSON.stringify({ok: true});
-})()
-''')
-    if not marked.get('ok'):
-        die('导出成功了，但没有拿到下载链接')
-    dest = os.path.join(DL_DIR, time.strftime('单据列表-headless-%Y%m%d-%H%M%S.xlsx'))
-    saved = ab('download', '#chanjet-expense-download', dest, timeout=60)
-    if saved.returncode != 0:
-        die('无头浏览器下载失败: ' + (saved.stderr or saved.stdout).strip()[:200])
-    for _ in range(15):
-        if os.path.isfile(dest) and os.path.getsize(dest) > 0 and not os.path.exists(dest + '.crdownload'):
-            return dest
-        time.sleep(1)
-    die('下载命令已执行，但没有看到 ' + os.path.basename(dest))
+        raise RuntimeError('Ego Lite 操作超时，请确认工作区授权及好会计页面状态') from None
+    lines = (result.stdout + '\n' + result.stderr).splitlines()
+    line = next((line for line in reversed(lines) if line.startswith(EGO_RESULT)), '')
+    if result.returncode or not line:
+        raise RuntimeError('Ego Lite 没有返回结果，请确认 Ego Lite 正在运行')
+    response = json.loads(line.removeprefix(EGO_RESULT))
+    if not response['ok']:
+        raise RuntimeError(response['error'])
+    return response
 
 
 def merge_workbook(src):
@@ -400,7 +202,7 @@ def epoch(date_text, end=False):
     return calendar.timegm(stamp.timetuple()) - 8 * 3600
 
 
-def fetch_ids(rows):
+def fetch_ids(rows, space_id, target_id):
     dates = sorted(str(row.get('单据日期') or '').split()[0] for row in rows if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(row.get('单据日期') or '').split()[0]))
     if not dates:
         return {}, 'xlsx 没有单据日期，报销单 ID 这次不回填'
@@ -432,7 +234,8 @@ def fetch_ids(rows):
   return JSON.stringify({{total, got, map}});
 }})()
 '''
-    result = eval_json(script, timeout=120)
+    response = run_ego(space_id, 'ids', 130, targetId=target_id, script=script)
+    result = json.loads(response['result'])
     if result.get('error'):
         return {}, '报销单 ID 没抓到: ' + result['error']
     print(f"报销单 ID {len(result.get('map') or {})} 条")
@@ -453,7 +256,7 @@ def credentials():
 
 
 REMOTE_SYNC = r'''
-import json, os, re, sys, urllib.request
+import datetime, json, os, re, sys, urllib.request
 rows_path, vendor_path, ids_path, cred_path = sys.argv[1:5]
 cred = json.load(open(cred_path))
 APP, SECRET = cred['app_id'], cred['app_secret']
@@ -476,6 +279,20 @@ try:
     token = req('POST', 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',
                 body={'app_id': APP, 'app_secret': SECRET})['tenant_access_token']
     API = f'https://open.feishu.cn/open-apis/bitable/v1/apps/{BASE}/tables/{TABLE}/records'
+    table_fields = {}
+    page = None
+    while True:
+        url = API.removesuffix('/records') + '/fields?page_size=100' + (f'&page_token={page}' if page else '')
+        data = req('GET', url, token)
+        assert data['code'] == 0, data
+        table_fields.update({item['field_name']: item['type'] for item in data['data'].get('items') or []})
+        if not data['data'].get('has_more'):
+            break
+        page = data['data']['page_token']
+    required = {'单据编码', '支付状态', '单据状态'}
+    if not required <= table_fields.keys():
+        raise ValueError('飞书报销单表缺少必需字段：' + '、'.join(sorted(required - table_fields.keys())))
+
     existing = {}
     page = None
     while True:
@@ -522,6 +339,7 @@ try:
     vmap = json.load(open(vendor_path))
     idmap = json.load(open(ids_path))
     rows = json.load(open(rows_path))
+    unmapped = sorted(set().union(*(row.keys() for row in rows)) - table_fields.keys())
     BANK = ('收款公司开户银行', '收款公司银行账号')
     APPLY = ('申请金额', '申请单事由')
 
@@ -545,7 +363,6 @@ try:
     bank_stat = {'filled': 0, 'already_filled': 0, 'no_vendor': [], 'no_bank_info': []}
     apply_stat = {'filled': 0, 'already_filled': 0, 'no_match': []}
     id_stat = {'filled': 0, 'already_filled': 0, 'missing': []}
-    paydate = 0
     for row in rows:
         code = str(row.get('单据编码') or '').strip()
         if not code:
@@ -554,47 +371,63 @@ try:
         fill = bank_fill(row, current or {})
         afill = apply_fill(row, current or {})
         ifill = id_fill(code, current or {})
-        if row.get('审核状态') == '审核完成':
-            if fill:
-                bank_stat['filled'] += 1
-            elif current and (current.get(BANK[0]) or current.get(BANK[1])):
+        if row.get('审核状态') == '审核完成' and not fill:
+            if current and (current.get(BANK[0]) or current.get(BANK[1])):
                 bank_stat['already_filled'] += 1
             else:
                 payee = str(row.get('收款公司') or '').strip() or '(空)'
                 (bank_stat['no_bank_info'] if payee in vmap else bank_stat['no_vendor']).append(payee)
         acode = str(row.get('申请单编码') or '').strip()
-        if acode:
-            if afill:
-                apply_stat['filled'] += 1
-            elif current and current.get(APPLY[0]) is not None:
+        if acode and not afill:
+            if current and current.get(APPLY[0]) is not None:
                 apply_stat['already_filled'] += 1
             elif acode not in amap:
                 apply_stat['no_match'].append(acode)
         if idmap.get(code):
-            if ifill:
-                id_stat['filled'] += 1
-            elif current and current.get('报销单ID'):
+            if not ifill and current and current.get('报销单ID'):
                 id_stat['already_filled'] += 1
         else:
             id_stat['missing'].append(code)
+        enrichments = tuple(bool(table_fields.keys() & values.keys()) for values in (fill, afill, ifill))
         if not current:
-            to_create.append({'fields': {**row, **fill, **afill, **ifill}})
+            to_create.append(({'fields': {**row, **fill, **afill, **ifill}}, enrichments))
         elif current['审核状态'] == '审核完成':
             fields = {key: row[key] for key in ('支付状态', '单据状态')}
             if row.get('支付状态') == '支付完成' and row.get('支付日期'):
                 fields['支付日期'] = row['支付日期']
-                paydate += 1
             fields.update(fill); fields.update(afill); fields.update(ifill)
-            limited_upd.append({'record_id': current['id'], 'fields': fields})
+            limited_upd.append(({'record_id': current['id'], 'fields': fields}, enrichments))
         else:
-            full_upd.append({'record_id': current['id'], 'fields': {**row, **fill, **afill, **ifill}})
+            full_upd.append(({'record_id': current['id'], 'fields': {**row, **fill, **afill, **ifill}}, enrichments))
     for key in ('no_vendor', 'no_bank_info'):
         bank_stat[key] = sorted(set(bank_stat[key]))
     apply_stat['no_match'] = sorted(set(apply_stat['no_match']))
     id_stat['missing'] = sorted(set(id_stat['missing']))
-    stats = {'existing_total': len(existing), 'create': len(to_create), 'full_update': len(full_upd),
-             'limited_update': len(limited_upd), 'limited_with_paydate': paydate,
+    stats = {'existing_total': len(existing), 'create': 0, 'full_update': 0,
+             'limited_update': 0, 'limited_with_paydate': 0, 'unmapped_fields': unmapped,
              'bank': bank_stat, 'apply': apply_stat, 'expense_id': id_stat, 'errors': []}
+    china_time = datetime.timezone(datetime.timedelta(hours=8))
+
+    def encode_records(records):
+        encoded = []
+        for record, enrichments in records:
+            values = {}
+            for key, value in record['fields'].items():
+                if key not in table_fields:
+                    continue
+                if table_fields[key] == 5 and isinstance(value, str):
+                    try:
+                        stamp = datetime.datetime.fromisoformat(value)
+                    except ValueError:
+                        raise ValueError(f'飞书日期字段格式无效：{key}') from None
+                    if stamp.tzinfo is None:
+                        stamp = stamp.replace(tzinfo=china_time)
+                    value = int(stamp.timestamp() * 1000)
+                values[key] = value
+            encoded.append(({**record, 'fields': values}, enrichments))
+        return encoded
+
+    to_create, full_upd, limited_upd = map(encode_records, (to_create, full_upd, limited_upd))
     codes = {str(row.get('单据编码') or '').strip() for row in rows if str(row.get('单据编码') or '').strip()}
     dates = sorted(str(row['单据日期']).replace('-', '') for row in rows if row.get('单据日期'))
     assert dates, 'xlsx 无单据日期，删除判定失效'
@@ -614,21 +447,31 @@ try:
     delete_stat = {'deleted': [], 'candidates': len(to_delete), 'in_range': len(in_range), 'threshold': threshold,
                    'out_of_range_kept': len(existing) - len(in_range) - len(unparsable), 'unparsable_kept': unparsable}
     if len(to_delete) > threshold:
-        stats['errors'].append({'delete_blocked': {'candidates': to_delete, **delete_stat}})
+        stats['errors'].append({'delete_blocked': delete_stat})
     else:
-        ids = [existing[code]['id'] for code in to_delete]
-        for offset in range(0, len(ids), 500):
-            data = req('POST', API + '/batch_delete', token, {'records': ids[offset:offset + 500]})
+        for offset in range(0, len(to_delete), 500):
+            batch_codes = to_delete[offset:offset + 500]
+            data = req('POST', API + '/batch_delete', token, {'records': [existing[code]['id'] for code in batch_codes]})
             if data['code'] != 0:
-                stats['errors'].append({'delete': data})
-        delete_stat['deleted'] = to_delete
+                stats['errors'].append({'delete': {'code': data['code']}})
+            else:
+                delete_stat['deleted'].extend(batch_codes)
     stats['delete'] = delete_stat
 
     def batch(url, records, tag):
         for offset in range(0, len(records), 500):
-            data = req('POST', url, token, {'records': records[offset:offset + 500]})
+            chunk = records[offset:offset + 500]
+            data = req('POST', url, token, {'records': [record for record, _ in chunk]})
             if data['code'] != 0:
-                stats['errors'].append({tag: data})
+                stats['errors'].append({tag: {'code': data['code']}})
+                continue
+            stats[tag] += len(chunk)
+            for record, (bank, apply, expense_id) in chunk:
+                bank_stat['filled'] += bank
+                apply_stat['filled'] += apply
+                id_stat['filled'] += expense_id
+                if tag == 'limited_update' and '支付日期' in record['fields']:
+                    stats['limited_with_paydate'] += 1
     if to_create:
         batch(API + '/batch_create', to_create, 'create')
     if full_upd:
@@ -662,8 +505,14 @@ try:
             residual.append(code)
     expected = stats['existing_total'] + stats['create'] - len(delete_stat['deleted'])
     coded = len(table)
-    stats['verify'] = {'coded': coded, 'api_total': total, 'expected': expected, 'residual': residual, 'xlsx_codes': len(codes)}
-    if coded != expected or residual:
+    status_mismatches = sum(
+        any(table[code].get(field) != row.get(field) for field in ('支付状态', '单据状态'))
+        for row in rows if (code := str(row.get('单据编码') or '').strip()) in table
+    )
+    missing = len(codes - table.keys())
+    stats['verify'] = {'coded': coded, 'api_total': total, 'expected': expected, 'residual': residual,
+                       'missing': missing, 'status_mismatches': status_mismatches, 'xlsx_codes': len(codes)}
+    if coded != expected or residual or missing or status_mismatches:
         stats['errors'].append({'verify': stats['verify']})
     print(json.dumps(stats, ensure_ascii=False))
 finally:
@@ -716,74 +565,65 @@ def sync_feishu(rows, vendors, ids):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def open_headless():
-    close_browser()
-    log('正在用无头 Chrome 打开报销单列表')
-    opened = ab('open', LIST_URL, timeout=90)
-    if opened.returncode != 0:
-        die('无头 Chrome 没有打开报销单列表: ' + (opened.stderr or opened.stdout).strip()[:200])
-    log('报销单页面已导航：' + command_text(opened).splitlines()[-1][:140])
-    ab('set', 'viewport', '1440', '900', timeout=20)
-    return wait_for_list()
-
-
 def main():
-    check_only = len(sys.argv) > 1 and sys.argv[1] == 'check'
-    os.makedirs(DL_DIR, exist_ok=True)
-    if not os.path.isfile(CHROME):
-        die('找不到 Google Chrome，无法启动无头浏览器')
-    if not os.path.isdir(BROWSER_PROFILE):
-        die('未找到好会计浏览器 profile。请按插件安装说明完成登录。')
-    for attempt in range(2):
-        try:
-            run_once(check_only)
-            return
-        except Stop as error:
-            sys.exit(error.code)
-        except SystemExit as error:
-            if error.code in (0, None) or attempt == 1:
-                raise
-            print('无头浏览器中断，正在重试')
-            close_browser()
-
-
-def run_once(check_only):
+    mode = sys.argv[1] if len(sys.argv) > 1 else 'sync'
     try:
-        state = open_headless()
-        print('无头报销单列表已打开，标题「好会计」')
-        if check_only:
-            print(json.dumps({'ok': True, 'mode': 'check', 'title': state.get('title')}, ensure_ascii=False))
-            return
-        download_only = len(sys.argv) > 1 and sys.argv[1] == 'download'
-        if state.get('detail'):
-            uncheck_detail()
-            print('已取消「显示明细」')
-            time.sleep(2)
-        downloaded = click_export_and_download()
-        print('已下载 ' + os.path.basename(downloaded))
+        run_once(mode)
+    except Stop as error:
+        sys.exit(error.code)
+    except RuntimeError as error:
+        die(str(error))
+
+
+def run_once(mode):
+    space_id = ego_space_id()
+    if mode == 'check':
+        run_ego(space_id, 'check', 100)
+        log('已连接 Ego Lite 中的好会计报销单列表')
+        print(json.dumps({'ok': True, 'mode': 'check'}, ensure_ascii=False))
+        return
+
+    try:
+        importlib.import_module('openpyxl')
+    except ImportError:
+        raise RuntimeError('报销单同步需要 openpyxl，请设置 CHANJET_PYTHON 指向已安装该依赖的 Python') from None
+
+    os.makedirs(DL_DIR, exist_ok=True)
+    downloaded = os.path.join(DL_DIR, f'单据列表-ego-{time.time_ns()}.xlsx')
+    download_only = mode == 'download'
+    result = run_ego(space_id, 'export', 220, destination=downloaded, keepControl=not download_only)
+    try:
+        if not os.path.isfile(downloaded) or not os.path.getsize(downloaded):
+            die('Ego Lite 未保存报销单 Excel 文件')
+        log('已下载 ' + os.path.basename(downloaded))
         merged = merge_workbook(downloaded)
         rows = rows_from(merged)
-        print(f'有效单据 {len(rows)} 行')
+        log(f'有效单据 {len(rows)} 行')
         if download_only:
             print(json.dumps({'ok': True, 'mode': 'download', 'file': merged, 'rows': len(rows)}, ensure_ascii=False))
             return
-        vendors, vendor_warning = vendor_map()
-        ids, id_warning = fetch_ids(rows)
-        warnings_out = [item for item in (vendor_warning, id_warning) if item]
-        for item in warnings_out:
-            print('WARNING: ' + item)
-        stats = sync_feishu(rows, vendors, ids)
-        print(json.dumps({
-            'ok': not stats.get('errors'),
-            'file': merged,
-            'rows': len(rows),
-            'warnings': warnings_out,
-            'sync': stats,
-        }, ensure_ascii=False))
-        if stats.get('errors'):
-            raise Stop()
+        ids, id_warning = fetch_ids(rows, space_id, result['targetId'])
     finally:
-        close_browser()
+        if not download_only:
+            try:
+                run_ego(space_id, 'release', 15)
+            except RuntimeError as error:
+                log(f'WARNING: {error}')
+
+    vendors, vendor_warning = vendor_map()
+    warnings_out = [item for item in (vendor_warning, id_warning) if item]
+    for item in warnings_out:
+        log(f'WARNING: {item}')
+    stats = sync_feishu(rows, vendors, ids)
+    print(json.dumps({
+        'ok': not stats.get('errors'),
+        'file': merged,
+        'rows': len(rows),
+        'warnings': warnings_out,
+        'sync': stats,
+    }, ensure_ascii=False))
+    if stats.get('errors'):
+        raise Stop()
 
 
 if __name__ == '__main__':

@@ -5,9 +5,10 @@ on:
     branches: [main]
     paths:
       - index.json
-      - 'packages/changyuan-sync/**'
+      - 'packages/**'
       - 'scripts/**'
       - .github/workflows/verify-catalog.yml
+      - .github/workflows/update-catalog.yml
   workflow_dispatch:
 
 jobs:

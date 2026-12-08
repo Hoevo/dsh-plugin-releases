@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -23,22 +22,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-      - name: Wait for source verification
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify catalog and Feishu sync
         run: |
-          set -eu
-          for attempt in $(seq 1 60); do
-            conclusion="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow verify-catalog.yml --commit "$GITHUB_SHA" --event push --limit 1 --json conclusion,status --jq '.[0] | if . == null then "missing" else "\(.status) \(.conclusion // "")" end')"
-            case "$conclusion" in
-              completed\ success) exit 0 ;;
-              completed\ *) echo "Source verification failed: $conclusion" >&2; exit 1 ;;
-            esac
-            sleep 10
-          done
-          echo 'Timed out waiting for source verification' >&2
-          exit 1
+          node --test scripts/blocked-projects.test.mjs scripts/update-catalog-index.test.mjs
+          python3 scripts/chanjet-expense-sync.test.py -v
       - name: Add package versions to the local catalog
         run: node scripts/update-catalog-index.mjs
       - name: Install the candidate catalog before publishing

@@ -139,7 +139,7 @@ export function apply(ctx, config) {
     })
     const disposeChanjet = ctx.tools.register({
       name: 'chanjet_sync',
-      description: '畅捷通好会计同步。status 在指定 Ego Lite 工作区打开并检查公司账套的报销单列表。apply 导出申请单并 upsert 到飞书「小畅申请单」。expense 复用已登录的 Ego Lite 标签页，打开报销单列表并导出到飞书「小畅报销单」。vendor 不代点供应商导出。凭证不写入插件。',
+      description: '畅捷通好会计同步。status 在 Ego Lite 打开并检查公司账套的报销单列表：优先复用已打开畅捷通的工作区，没有就新建，用完关闭，不占用 0 号主工作区。apply 导出申请单并 upsert 到飞书「小畅申请单」。expense 复用已登录的 Ego Lite 标签页，打开报销单列表并导出到飞书「小畅报销单」。vendor 不代点供应商导出。凭证不写入插件。',
       parameters: {
         type: 'object',
         additionalProperties: false,

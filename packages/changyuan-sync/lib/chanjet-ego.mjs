@@ -10,6 +10,12 @@ const EXPORT_BUTTON = 'loc=role:button[name="导出"]'
 const EXPORT_TEXT = 'text="导出"'
 const DETAIL_TOGGLE = 'text="显示明细"'
 const DOWNLOAD_LINK = 'loc=role:link[name*="鼠标右击链接"]'
+// 0 号是用户的主工作区，标签多且正在使用，自动模式下不接管它。
+const USER_MAIN_SPACE = 0
+const AUTO_SPACE_NAME = '畅捷通好会计同步'
+const CHANJET_TITLE = /好会计|畅捷通/
+// 本次接管的用户标签页。结束时只保留它们，插件自己打开的页面和工作区一并关闭。
+const adopted = new Set()
 
 class ChanjetError extends Error {}
 
@@ -46,7 +52,25 @@ function expenseUrl() {
   return `${COMPANY_PAGE.href}${EXPENSE_ROUTE}?${params}`
 }
 
-async function openSpace() {
+function isChanjetTab(tab) {
+  const url = parseUrl(tab.url)
+  return url?.origin === CHANJET_PORTAL || url?.origin === CHANJET_ACCOUNTING || isCompanyPage(url)
+}
+
+// 已经结束的代理工作区不能再接管，只能重新认领。
+async function enterSpace(space) {
+  if (space.ownership === 'agentDelegatedToUser') return await takeOverTaskSpace(space.id)
+  if (space.ownership === 'agent') {
+    try {
+      return await taskSpace(space.id)
+    } catch (error) {
+      if (!/no longer assigned|task has ended/i.test(error?.message ?? '')) throw error
+    }
+  }
+  return await claimTaskSpace(space.id)
+}
+
+async function openPinnedSpace() {
   const space = (await listTaskSpaces()).find(({ id }) => id === request.spaceId)
   if (!space) throw new ChanjetError('找不到配置指定的 Ego Lite 工作区')
   if (space.ownership === 'agent') return await taskSpace(space.id)
@@ -54,6 +78,32 @@ async function openSpace() {
   if (request.action === 'ids') throw new ChanjetError('Ego Lite 工作区的控制权已交回，请重新同步')
   if (space.ownership === 'agentDelegatedToUser') return await takeOverTaskSpace(space.id)
   return await claimTaskSpace(space.id)
+}
+
+// 没有指定工作区时，先找已经打开畅捷通的其他工作区，找不到再新建一个。
+async function openAutoSpace() {
+  const spaces = await listTaskSpaces()
+  const candidates = spaces.filter(space => space.id !== USER_MAIN_SPACE && (
+    space.name === AUTO_SPACE_NAME || (space.recentTabTitles || []).some(title => CHANJET_TITLE.test(title || ''))
+  ))
+  const ordered = [
+    ...candidates.filter(space => space.ownership === 'agent'),
+    ...candidates.filter(space => space.ownership !== 'agent'),
+  ]
+  for (const space of ordered) {
+    let task
+    try {
+      task = await enterSpace(space)
+      if ((await task.tabs()).some(isChanjetTab)) return { task, created: false }
+      await task.finish({ keep: 'all' })
+    } catch (error) {
+      if (task) await task.finish({ keep: 'all' }).catch(() => {})
+      if (error instanceof ChanjetError) throw error
+    }
+  }
+  const task = await taskSpace(AUTO_SPACE_NAME)
+  await task.page('p1').goto(CHANJET_ACCOUNTING, { timeout: 30_000 })
+  return { task, created: true }
 }
 
 function selectTab(tabs, matches) {
@@ -64,7 +114,10 @@ function selectTab(tabs, matches) {
 }
 
 async function useTab(task, tab) {
-  return tab.label ? task.page(tab.label) : await task.adopt(tab.page)
+  if (tab.label) return task.page(tab.label)
+  const page = await task.adopt(tab.page)
+  adopted.add(page.label)
+  return page
 }
 
 async function waitForTab(task, currentPage, matches, failure) {
@@ -171,9 +224,11 @@ async function exportExpenses(page, { showDetail, exportButton, oldDownload }) {
 }
 
 async function run() {
-  const task = await openSpace()
+  const pinned = Number.isInteger(request.spaceId) && request.spaceId > 0
+  const { task, created } = pinned ? { task: await openPinnedSpace(), created: false } : await openAutoSpace()
   if (!task) return {}
   let keepControl = false
+  let hold = false
   try {
     if (request.action === 'release') return {}
     const page = await openExpensePage(task)
@@ -187,9 +242,16 @@ async function run() {
     if (request.action !== 'export') throw new ChanjetError('未知的好会计浏览器操作')
     await exportExpenses(page, state)
     keepControl = request.keepControl
-    return { targetId: page.targetId }
+    return { targetId: page.targetId, spaceId: task.spaceId, keep: [...adopted] }
+  } catch (error) {
+    // 新建的工作区如果需要人工处理（例如登录），保留现场，下次重试继续用它。
+    if (created && error instanceof ChanjetError) {
+      hold = true
+      throw new ChanjetError(`${error.message}。已保留新建的 Ego Lite 工作区「${AUTO_SPACE_NAME}」，处理后重试会继续使用它`)
+    }
+    throw error
   } finally {
-    if (!keepControl) await task.finish({ keep: 'all' })
+    if (!keepControl && !hold) await task.finish({ keep: [...adopted, ...(request.keep || [])] })
   }
 }
 

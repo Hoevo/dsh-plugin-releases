@@ -56,7 +56,10 @@ def stop(msg):
 
 
 def ego_space_id():
-    value = str(os.environ.get('CHANJET_EGO_SPACE_ID', CHANJET.get('egoSpaceId', '')))
+    """固定的工作区 ID；留空或 0 表示自动：先找其他工作区，没有就新建，用完关闭。"""
+    value = str(os.environ.get('CHANJET_EGO_SPACE_ID') or CHANJET.get('egoSpaceId', '')).strip()
+    if value in ('', '0'):
+        return None
     if not re.fullmatch(r'[0-9]+', value) or int(value) > 2**53 - 1:
         raise RuntimeError('请在宿主配置填写 Ego Lite 工作区 ID（chanjet.egoSpaceId）')
     return int(value)
@@ -256,7 +259,7 @@ def credentials():
 
 
 REMOTE_SYNC = r'''
-import datetime, json, os, re, sys, urllib.request
+import datetime, json, os, re, socket, sys, urllib.error, urllib.request
 rows_path, vendor_path, ids_path, cred_path = sys.argv[1:5]
 cred = json.load(open(cred_path))
 APP, SECRET = cred['app_id'], cred['app_secret']
@@ -265,15 +268,22 @@ TABLE = cred['expenseTable']
 APPLY_TABLE = cred['applyTable']
 
 def req(method, url, token=None, body=None):
-    request = urllib.request.Request(url, method=method)
-    if token:
-        request.add_header('Authorization', 'Bearer ' + token)
-    data = None
-    if body is not None:
-        request.add_header('Content-Type', 'application/json')
-        data = json.dumps(body).encode()
-    with urllib.request.urlopen(request, data, timeout=60) as response:
-        return json.load(response)
+    # 回读和 batch_update 可以重试；batch_create 重试会重复建行。
+    repeatable = method == 'GET' or url.endswith('/batch_update')
+    for attempt in range(2):
+        request = urllib.request.Request(url, method=method)
+        if token:
+            request.add_header('Authorization', 'Bearer ' + token)
+        data = None
+        if body is not None:
+            request.add_header('Content-Type', 'application/json')
+            data = json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(request, data, timeout=60) as response:
+                return json.load(response)
+        except (urllib.error.URLError, socket.timeout):
+            if attempt or not repeatable:
+                raise
 
 try:
     token = req('POST', 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',
@@ -546,7 +556,9 @@ def sync_feishu(rows, vendors, ids):
             ['ssh', '-o', 'BatchMode=yes', host, 'python3', '-s', '-', *remote],
             input=REMOTE_SYNC, capture_output=True, text=True, timeout=180)
         if result.returncode != 0:
-            stop('飞书同步失败: ' + (result.stderr or result.stdout).strip()[:400])
+            # traceback 最后一行才是真正的异常，前面都是调用栈。
+            lines = [line.strip() for line in (result.stderr or result.stdout).splitlines() if line.strip()]
+            stop('飞书同步失败: ' + (lines[-1] if lines else '没有输出')[:300])
         match = re.search(r'\{.*\}\s*$', result.stdout, re.S)
         if not match:
             stop('飞书同步没有返回结果: ' + result.stdout.strip()[:300])
@@ -592,11 +604,11 @@ def run_once(mode):
         if download_only:
             print(json.dumps({'ok': True, 'mode': 'download', 'file': merged, 'rows': len(rows)}, ensure_ascii=False))
             return
-        ids, id_warning = fetch_ids(rows, space_id, result['targetId'])
+        ids, id_warning = fetch_ids(rows, result.get('spaceId', space_id), result['targetId'])
     finally:
         if not download_only:
             try:
-                run_ego(space_id, 'release', 15)
+                run_ego(result.get('spaceId', space_id), 'release', 15, keep=result.get('keep', []))
             except RuntimeError as error:
                 log(f'WARNING: {error}')
 

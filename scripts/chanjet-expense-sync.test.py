@@ -3,11 +3,14 @@ import contextlib
 import datetime
 import io
 import json
+import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 import urllib.request
 
 
@@ -97,7 +100,7 @@ class ExpenseSyncTest(unittest.TestCase):
             'reviewed': {'单据编码': self.rows[2]['单据编码'], '审核状态': '审核完成', '支付状态': '未支付'},
         }
 
-    def run_sync(self, feishu):
+    def run_sync(self, feishu, handler=None):
         inputs = {
             'rows': self.rows,
             'vendors': {'测试供应商': {'收款公司开户银行': '测试银行', '收款公司银行账号': 'fixture-account'}},
@@ -113,7 +116,7 @@ class ExpenseSyncTest(unittest.TestCase):
                 paths.append(str(path))
             output = io.StringIO()
             with patch.object(sys, 'argv', ['expense-sync', *paths]), \
-                 patch.object(urllib.request, 'urlopen', feishu.request), \
+                 patch.object(urllib.request, 'urlopen', handler or feishu.request), \
                  contextlib.redirect_stdout(output):
                 exec(remote_sync_program(), {})
             return json.loads(output.getvalue())
@@ -167,6 +170,70 @@ class ExpenseSyncTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '飞书日期字段格式无效：支付日期'):
             self.run_sync(feishu)
         self.assertEqual(feishu.writes, {})
+
+    def test_readback_retries_once_after_a_network_error(self):
+        feishu = FeishuFixture(self.existing)
+        readbacks = []
+
+        def flaky(request, data=None, timeout=None):
+            if request.method == 'GET' and request.full_url.split('?', 1)[0].endswith('/expense/records'):
+                readbacks.append(request)
+                if len(readbacks) == 2:
+                    raise urllib.error.URLError('timed out')
+            return feishu.request(request, data, timeout)
+
+        stats = self.run_sync(feishu, flaky)
+        self.assertEqual(len(readbacks), 3)
+        self.assertEqual(stats['create'], 1)
+        self.assertEqual(stats['verify']['coded'], 3)
+        self.assertEqual(stats['errors'], [])
+
+    def test_batch_create_is_not_retried(self):
+        feishu = FeishuFixture(self.existing)
+        creates = []
+
+        def flaky(request, data=None, timeout=None):
+            if request.method == 'POST' and request.full_url.endswith('/batch_create'):
+                creates.append(request)
+                raise urllib.error.URLError('timed out')
+            return feishu.request(request, data, timeout)
+
+        with self.assertRaises(urllib.error.URLError):
+            self.run_sync(feishu, flaky)
+        self.assertEqual(len(creates), 1)
+
+
+def ego_space_id_function():
+    tree = ast.parse(SCRIPT.read_text(encoding='utf-8'), filename=str(SCRIPT))
+    source = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == 'ego_space_id'
+    )
+    namespace = {'os': os, 're': re}
+    exec(compile(ast.Module(body=[source], type_ignores=[]), str(SCRIPT), 'exec'), namespace)
+    return namespace['ego_space_id'], namespace
+
+
+class EgoSpaceIdTest(unittest.TestCase):
+    def resolve(self, env, config=''):
+        function, namespace = ego_space_id_function()
+        namespace['CHANJET'] = {'egoSpaceId': config}
+        with patch.dict(os.environ, {'CHANJET_EGO_SPACE_ID': env}):
+            return function()
+
+    def test_blank_or_zero_means_find_or_create_a_space(self):
+        self.assertIsNone(self.resolve('', ''))
+        self.assertIsNone(self.resolve('0'))
+        self.assertIsNone(self.resolve(' 0 ', '7'))
+
+    def test_positive_id_pins_the_space(self):
+        self.assertEqual(self.resolve('5'), 5)
+        self.assertEqual(self.resolve('', '12'), 12)
+
+    def test_other_values_are_rejected(self):
+        for value in ('abc', '-1', '1.5', '99999999999999999'):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, 'Ego Lite 工作区 ID'):
+                self.resolve(value)
 
 
 if __name__ == '__main__':

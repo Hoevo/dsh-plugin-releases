@@ -1,6 +1,6 @@
 {
   "name": "@hoevo/dsh-changyuan-sync",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "private": true,
   "type": "module",
   "description": "畅苑数据同步。电费和畅捷通是其中的页签。",
